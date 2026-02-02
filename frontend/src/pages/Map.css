@@ -1,5 +1,5 @@
 .locations-page {
-    padding: var(--spacing-2xl) 0;
+    padding: 120px 0 var(--spacing-2xl);
     min-height: calc(100vh - 70px);
 }
 

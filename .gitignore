@@ -55,3 +55,10 @@ docker-compose.override.yml
 # Misc
 .cache/
 .parcel-cache/
+
+# Electron Builder / Release artifacts
+admin-desktop/release/
+admin-desktop/dist/
+*.exe
+*.zip
+*.dmg
