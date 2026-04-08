@@ -3,47 +3,35 @@ import { v4 as uuidv4 } from 'uuid';
 import { Op } from 'sequelize';
 import Reservation from '../../models/Reservation.model.js';
 import ChargingStation from '../../models/ChargingStation.model.js';
+import User from '../../models/User.model.js';
 import { authenticate } from '../middleware/auth.js';
-import { sendReserveNow, sendCancelReservation } from '../../ocpp/ocppServer.js';
 
 const router = express.Router();
 
-// Get user reservations
-router.get('/my-reservations', authenticate, async (req, res) => {
+/**
+ * @route GET /api/v1/reservations/my-reservations
+ * @desc Get user reservations
+ */
+router.get('/my-reservations', async (req, res) => {
     try {
-        const { status, page = 1, limit = 10 } = req.query;
+        const { status } = req.query;
+        // Use req.user.id if authenticated, else default to Demo User 1
+        const targetUserId = req.user ? req.user.id : 1;
 
-        const where = { userId: req.user.id };
+        const where = { userId: targetUserId };
         if (status) {
             where.status = status;
         }
 
-        const offset = (parseInt(page) - 1) * parseInt(limit);
-
-        const { count, rows: reservations } = await Reservation.findAndCountAll({
+        const reservations = await Reservation.findAll({
             where,
-            include: [
-                {
-                    model: ChargingStation,
-                    as: 'station'
-                }
-            ],
-            limit: parseInt(limit),
-            offset,
-            order: [['createdAt', 'DESC']]
+            include: [{ model: ChargingStation, as: 'station' }],
+            order: [['startTime', 'DESC']]
         });
 
         res.json({
             success: true,
-            data: {
-                reservations,
-                pagination: {
-                    total: count,
-                    page: parseInt(page),
-                    limit: parseInt(limit),
-                    pages: Math.ceil(count / parseInt(limit))
-                }
-            }
+            data: { reservations }
         });
     } catch (error) {
         res.status(500).json({
@@ -53,211 +41,172 @@ router.get('/my-reservations', authenticate, async (req, res) => {
     }
 });
 
-// Create reservation
-router.post('/', authenticate, async (req, res) => {
+/**
+ * @route GET /api/v1/reservations/check-availability
+ * @desc Pre-check if a slot is free
+ */
+router.get('/check-availability', async (req, res) => {
     try {
-        const { stationId, connectorId, startTime, duration } = req.body;
+        const { stationId, connectorId, startTime } = req.query;
+        
+        const start = startTime ? new Date(startTime) : new Date();
+        const end = new Date(start.getTime() + 60 * 60000); // 1 hour window
 
-        // Validate station exists
-        const station = await ChargingStation.findByPk(stationId);
+        let station = await ChargingStation.findByPk(stationId);
         if (!station) {
-            return res.status(404).json({
-                success: false,
-                error: { message: 'Station not found' }
-            });
+            station = await ChargingStation.findOne({ where: { stationId } });
         }
 
-        // Check if connector is available
-        const connector = station.connectors.find(c => c.id === connectorId);
-        if (!connector) {
-            return res.status(404).json({
-                success: false,
-                error: { message: 'Connector not found' }
-            });
+        if (!station) {
+            return res.json({ available: false, error: 'Station not found' });
         }
 
-        if (connector.status !== 'available') {
-            return res.status(400).json({
-                success: false,
-                error: { message: 'Connector not available' }
-            });
-        }
+        const connectorNum = connectorId || 1;
 
-        // Check for conflicting reservations
-        const start = new Date(startTime);
-        const end = new Date(start.getTime() + duration * 60000);
-
-        const conflictingReservation = await Reservation.findOne({
+        // Check for conflicts
+        const conflict = await Reservation.findOne({
             where: {
-                stationId,
-                connectorId,
+                stationId: station.id,
+                connectorId: connectorNum,
                 status: { [Op.in]: ['pending', 'confirmed', 'active'] },
                 [Op.or]: [
                     {
-                        startTime: { [Op.between]: [start, end] }
-                    },
-                    {
-                        endTime: { [Op.between]: [start, end] }
-                    },
-                    {
-                        [Op.and]: [
-                            { startTime: { [Op.lte]: start } },
-                            { endTime: { [Op.gte]: end } }
-                        ]
+                        startTime: { [Op.lt]: end },
+                        endTime: { [Op.gt]: start }
                     }
                 ]
             }
         });
 
-        if (conflictingReservation) {
-            return res.status(400).json({
-                success: false,
-                error: { message: 'Time slot already reserved' }
+        if (conflict) {
+            return res.json({
+                available: false,
+                conflictsWith: {
+                    endTime: conflict.endTime
+                }
             });
         }
 
-        // Calculate estimated cost
-        const estimatedEnergy = (duration / 60) * connector.power; // Rough estimate
-        const estimatedCost = estimatedEnergy * station.pricing.perKwh;
-
-        // Create reservation
-        const reservationToken = uuidv4();
-        const expiryTime = new Date(start.getTime() + 15 * 60000); // 15 minutes grace period
-
-        const reservation = await Reservation.create({
-            userId: req.user.id,
-            stationId,
-            connectorId,
-            reservationToken,
-            startTime: start,
-            endTime: end,
-            expiryTime,
-            estimatedCost,
-            status: 'pending'
-        });
-
-        // Send OCPP ReserveNow command
-        try {
-            const ocppReservationId = Math.floor(Math.random() * 1000000);
-            await sendReserveNow(
-                station.stationId,
-                connectorId,
-                expiryTime.toISOString(),
-                ocppReservationId,
-                req.user.id
-            );
-
-            await reservation.update({
-                status: 'confirmed',
-                ocppReservationId
-            });
-        } catch (ocppError) {
-            console.error('OCPP reservation failed:', ocppError);
-            // Continue anyway - reservation is created in our system
-        }
-
-        res.status(201).json({
-            success: true,
-            data: { reservation }
-        });
+        res.json({ available: true });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            error: { message: error.message }
-        });
+        res.status(500).json({ success: false, error: error.message });
     }
 });
 
-// Cancel reservation
-router.delete('/:id', authenticate, async (req, res) => {
+/**
+ * @route POST /api/v1/reservations
+ * @desc Create a new reservation
+ */
+router.post('/', async (req, res) => {
+    try {
+        const { stationId, connectorId, startTime, billingAddress, paymentMethod } = req.body;
+        const userId = req.user ? req.user.id : 1;
+
+        let station = await ChargingStation.findByPk(stationId);
+        if (!station) {
+            station = await ChargingStation.findOne({ where: { stationId } });
+        }
+
+        if (!station) {
+            return res.status(404).json({ success: false, error: { message: 'Station not found' } });
+        }
+
+        const connectorNum = connectorId || 1;
+        const start = startTime ? new Date(startTime) : new Date();
+        const end = new Date(start.getTime() + 60 * 60000);
+
+        // Final conflict check
+        const conflict = await Reservation.findOne({
+            where: {
+                stationId: station.id,
+                connectorId: connectorNum,
+                status: { [Op.in]: ['pending', 'confirmed', 'active'] },
+                [Op.or]: [
+                    {
+                        startTime: { [Op.lt]: end },
+                        endTime: { [Op.gt]: start }
+                    }
+                ]
+            }
+        });
+
+        if (conflict) {
+            return res.status(409).json({
+                success: false,
+                error: { 
+                    message: 'This charger is currently occupied.',
+                    conflictsWith: { endTime: conflict.endTime }
+                }
+            });
+        }
+
+        const reservation = await Reservation.create({
+            userId,
+            stationId: station.id,
+            connectorId: connectorNum,
+            reservationToken: uuidv4(),
+            startTime: start,
+            endTime: end,
+            expiryTime: new Date(start.getTime() + 15 * 60000),
+            estimatedCost: 2.00,
+            status: 'confirmed', // Auto-confirm for demo
+            billingAddress: billingAddress || null,
+            paymentMethod: paymentMethod || 'In-App Payment'
+        });
+
+        res.status(201).json({ success: true, data: { reservation } });
+    } catch (error) {
+        res.status(500).json({ success: false, error: { message: error.message } });
+    }
+});
+
+/**
+ * @route DELETE /api/v1/reservations/:id
+ * @desc Cancel a reservation
+ */
+router.delete('/:id', async (req, res) => {
     try {
         const { id } = req.params;
+        const targetUserId = req.user ? req.user.id : 1;
 
         const reservation = await Reservation.findOne({
-            where: {
-                id,
-                userId: req.user.id
-            },
-            include: [{ model: ChargingStation, as: 'station' }]
+            where: { id, userId: targetUserId }
         });
 
         if (!reservation) {
-            return res.status(404).json({
-                success: false,
-                error: { message: 'Reservation not found' }
-            });
+            return res.status(404).json({ success: false, error: { message: 'Reservation not found' } });
         }
 
-        if (!['pending', 'confirmed'].includes(reservation.status)) {
-            return res.status(400).json({
-                success: false,
-                error: { message: 'Cannot cancel this reservation' }
-            });
-        }
-
-        // Send OCPP CancelReservation command
-        if (reservation.ocppReservationId) {
-            try {
-                await sendCancelReservation(
-                    reservation.station.stationId,
-                    reservation.ocppReservationId
-                );
-            } catch (ocppError) {
-                console.error('OCPP cancellation failed:', ocppError);
-            }
-        }
-
-        await reservation.update({
-            status: 'cancelled',
-            cancellationReason: 'User cancelled'
-        });
-
-        res.json({
-            success: true,
-            data: { reservation }
-        });
+        await reservation.destroy();
+        res.json({ success: true, message: 'Reservation deleted successfully' });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            error: { message: error.message }
-        });
+        res.status(500).json({ success: false, error: { message: error.message } });
     }
 });
 
-// Get reservation by ID
+/**
+ * @route GET /api/v1/reservations/:id
+ * @desc Get reservation by ID
+ */
 router.get('/:id', authenticate, async (req, res) => {
     try {
         const { id } = req.params;
-
         const reservation = await Reservation.findOne({
             where: { id },
             include: [{ model: ChargingStation, as: 'station' }]
         });
 
         if (!reservation) {
-            return res.status(404).json({
-                success: false,
-                error: { message: 'Reservation not found' }
-            });
+            return res.status(404).json({ success: false, error: { message: 'Reservation not found' } });
         }
 
-        // Check permissions
         if (reservation.userId !== req.user.id && req.user.role !== 'admin') {
-            return res.status(403).json({
-                success: false,
-                error: { message: 'Access denied' }
-            });
+            return res.status(403).json({ success: false, error: { message: 'Access denied' } });
         }
 
-        res.json({
-            success: true,
-            data: { reservation }
-        });
+        res.json({ success: true, data: { reservation } });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            error: { message: error.message }
-        });
+        res.status(500).json({ success: false, error: { message: error.message } });
     }
 });
 

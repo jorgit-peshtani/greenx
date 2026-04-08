@@ -10,6 +10,9 @@ import rateLimit from 'express-rate-limit';
 // Load environment variables
 dotenv.config();
 
+// Ensure model associations are loaded before routes (hoisted safe)
+import './models/associations.js';
+
 // Import routes
 import authRoutes from './api/routes/auth.routes.js';
 import stationRoutes from './api/routes/station.routes.js';
@@ -22,15 +25,19 @@ import { errorHandler } from './api/middleware/errorHandler.js';
 import { notFound } from './api/middleware/notFound.js';
 
 // Import services
-import { initializeDatabase } from './services/database.service.js';
+import { initializeDatabase, getDbConnectionStatus } from './services/database.service.js';
+import ChargingStation from './models/ChargingStation.model.js';
+import User from './models/User.model.js';
+import Reservation from './models/Reservation.model.js';
+import { stationsData } from './config/demoData.js';
+
 import { initializeRedis } from './services/redis.service.js';
-import { startOCPPServer } from './ocpp/ocppServer.js';
 
 const app = express();
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
     cors: {
-        origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+        origin: '*',
         methods: ['GET', 'POST']
     }
 });
@@ -38,10 +45,14 @@ const io = new Server(httpServer, {
 // Middleware
 app.use(helmet());
 app.use(cors({
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+    origin: '*', // Allow all origins for dev to fix mobile/web connection issues
     credentials: true
 }));
 app.use(morgan('dev'));
+app.use((req, res, next) => {
+    console.log(`>>> [SERVER] ${req.method} ${req.url}`);
+    next();
+});
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -70,24 +81,35 @@ app.use(`/api/${API_VERSION}/reservations`, reservationRoutes);
 app.use(`/api/${API_VERSION}/payments`, paymentRoutes);
 app.use(`/api/${API_VERSION}/users`, userRoutes);
 
+// [IN-APP BACKEND PROXY]
+// This endpoint allows the mobile app's internal logic to reach Railway 
+// while bypassing browser CORS / Network restrictions during the demo.
+import { sequelize } from './services/database.service.js';
+app.post('/query', async (req, res) => {
+    try {
+        const { query, params } = req.body;
+        // For SELECT queries, Sequelize returns the results directly when type is SET.
+        const results = await sequelize.query(query, {
+            bind: params,
+            type: query.trim().toUpperCase().startsWith('SELECT') ? 'SELECT' : undefined
+        });
+        
+        // Ensure rows is always an array
+        const rows = Array.isArray(results) ? results : (results[0] || []);
+        res.json({ rows });
+    } catch (error) {
+        console.error('Proxy Query Error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // Error handling
 app.use(notFound);
 app.use(errorHandler);
 
-// Socket.IO for real-time updates
+// Socket.IO for real-time updates (Stations only)
 io.on('connection', (socket) => {
     console.log('Client connected:', socket.id);
-
-    socket.on('subscribe:station', (stationId) => {
-        socket.join(`station:${stationId}`);
-        console.log(`Client ${socket.id} subscribed to station ${stationId}`);
-    });
-
-    socket.on('unsubscribe:station', (stationId) => {
-        socket.leave(`station:${stationId}`);
-        console.log(`Client ${socket.id} unsubscribed from station ${stationId}`);
-    });
-
     socket.on('disconnect', () => {
         console.log('Client disconnected:', socket.id);
     });
@@ -101,27 +123,63 @@ const PORT = process.env.PORT || 5000;
 
 async function startServer() {
     try {
-        // Initialize database
+        // Initialize database (Now non-blocking/resilient)
         await initializeDatabase();
-        console.log('✓ Database connected');
-
+        
         // Initialize Redis
         await initializeRedis();
-        console.log('✓ Redis connected');
-
-        // Start OCPP server
-        await startOCPPServer();
-        console.log('✓ OCPP server started');
 
         // Start HTTP server
-        httpServer.listen(PORT, () => {
-            console.log(`✓ Server running on port ${PORT}`);
-            console.log(`✓ Environment: ${process.env.NODE_ENV}`);
-            console.log(`✓ API Version: ${API_VERSION}`);
+        httpServer.listen(PORT, '0.0.0.0', async () => {
+            console.log(`✓ Server running on all interfaces at port ${PORT}`);
+            console.log(`✓ Local Access: http://localhost:${PORT}`);
+
+            // Only sync stations if DB is actually connected
+            if (getDbConnectionStatus()) {
+                console.log('🌱 Synchronizing Tirana charging stations to database...');
+                for (const stationInfo of stationsData) {
+                    try {
+                        const existing = await ChargingStation.findOne({ where: { stationId: stationInfo.stationId } });
+                        if (existing) {
+                            await existing.update(stationInfo);
+                        } else {
+                            await ChargingStation.create(stationInfo);
+                        }
+                    } catch (err) {
+                        console.warn(`Failed to sync station ${stationInfo.stationId}:`, err.message);
+                    }
+                }
+                console.log('✓ Tirana stations synchronized');
+
+                // SYNC DEMO USER
+                try {
+                    const existingUser = await User.findByPk(1);
+                    const userData = {
+                        id: 1,
+                        username: 'demo',
+                        email: 'demo@greenx.com',
+                        password: 'password123',
+                        firstName: 'Demo',
+                        lastName: 'User',
+                        role: 'user',
+                        isActive: true
+                    };
+                    if (existingUser) {
+                        await existingUser.update(userData);
+                    } else {
+                        await User.create(userData);
+                    }
+                    console.log('✓ Demo user (ID 1) verified');
+                } catch (userErr) {
+                    console.warn('⚠️ Demo user sync skipped:', userErr.message);
+                }
+            } else {
+                console.warn('⚡ DATABASE DISCONNECTED - Running in pure Mock Data mode');
+            }
         });
     } catch (error) {
-        console.error('Failed to start server:', error);
-        process.exit(1);
+        console.error('CRITICAL: Failed to start server components:', error);
+        // Even in critical failure, try to keep process alive if possible
     }
 }
 

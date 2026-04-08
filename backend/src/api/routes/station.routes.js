@@ -3,12 +3,41 @@ import { Op } from 'sequelize';
 import ChargingStation from '../../models/ChargingStation.model.js';
 import { authenticate } from '../middleware/auth.js';
 import { getCache, setCache } from '../../services/redis.service.js';
+import { getSmartSuggestions } from '../../services/ai.service.js';
+import { getDbConnectionStatus } from '../../services/database.service.js';
+import { stationsData } from '../../config/demoData.js';
 
 const router = express.Router();
+
+// Get AI Smart Suggestions
+router.get('/suggested', async (req, res) => {
+    try {
+        const { latitude, longitude } = req.query;
+        if (!latitude || !longitude) {
+            return res.status(400).json({ success: false, message: 'GPS coordinates required' });
+        }
+        const suggestions = await getSmartSuggestions(parseFloat(latitude), parseFloat(longitude));
+        res.json({ success: true, data: { stations: suggestions } });
+    } catch (error) {
+        res.status(500).json({ success: false, error: { message: error.message } });
+    }
+});
 
 // Get all stations with filters
 router.get('/', async (req, res) => {
     try {
+        // [DEMO FALLBACK] If DB is NOT connected, return mock data immediately
+        if (!getDbConnectionStatus()) {
+            console.log('GET /stations - [DEMO FALLBACK] Database down, serving mock data');
+            return res.json({
+                success: true,
+                data: {
+                    stations: stationsData
+                },
+                isDemoData: true
+            });
+        }
+
         const {
             latitude,
             longitude,

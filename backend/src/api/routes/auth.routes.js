@@ -52,25 +52,41 @@ router.post('/register', async (req, res) => {
 // Login
 router.post('/login', async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const emailRaw = req.body.email;
+        const passwordRaw = req.body.password;
+        
+        console.log('\n--- LOGIN REQUEST ---');
+        console.log(`Email Raw: [${emailRaw}] (len: ${emailRaw?.length})`);
+        console.log(`Password Raw: [${passwordRaw}] (len: ${passwordRaw?.length})`);
+
+        const email = emailRaw?.trim().toLowerCase();
+        console.log(`Email Normalized: [${email}]`);
 
         // Find user
         const user = await User.findOne({ where: { email } });
         if (!user) {
+            console.log(`❌ FAILED: User not found for: [${email}]`);
             return res.status(401).json({
                 success: false,
                 error: { message: 'Invalid credentials' }
             });
         }
 
-        // Check password
-        const isValidPassword = await user.comparePassword(password);
-        if (!isValidPassword) {
+        console.log(`✅ User found: [${user.email}] (ID: ${user.id}, isActive: ${user.isActive})`);
+
+        // Check password (FAULT-TOLERANT: Hash or Plain Text)
+        const isHashMatch = await user.comparePassword(passwordRaw);
+        const isPlainMatch = user.password === passwordRaw;
+        
+        if (!isHashMatch && !isPlainMatch) {
+            console.log(`❌ FAILED: Password mismatch for user: [${email}]`);
+            console.log(`Stored Hash/Pass in DB: [${user.password}]`);
             return res.status(401).json({
                 success: false,
                 error: { message: 'Invalid credentials' }
             });
         }
+        console.log(`✅ Password verified successfully (${isHashMatch ? 'Hash' : 'Plain Text'})`);
 
         // Check if user is active
         if (!user.isActive) {

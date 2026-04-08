@@ -89,8 +89,8 @@ function Login() {
                     </button>
                 </form>
 
-                <div className="auth-footer">
-                    Don't have an account? <Link to="/register">Register Admin</Link>
+                <div className="auth-footer" style={{ opacity: 0.5, fontSize: '0.8rem' }}>
+                    GreenX Secure Admin Access
                 </div>
             </div>
         </div>

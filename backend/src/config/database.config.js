@@ -9,8 +9,9 @@ export const databaseConfig = {
         database: process.env.DB_NAME || 'greeenx_db',
         username: process.env.DB_USER || 'postgres',
         password: process.env.DB_PASSWORD || '',
-        dialect: 'postgres',
-        logging: console.log,
+        dialect: process.env.DB_DIALECT || 'postgres',
+        storage: './database.sqlite', // for sqlite
+        logging: false, // Cleaner logs for demo
         pool: {
             max: 5,
             min: 0,

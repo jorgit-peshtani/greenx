@@ -1,6 +1,11 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
-const { initDb, createUser, updateUser, deleteUser, getUserByEmail, getAllUsers } = require('./db.cjs');
+const bcrypt = require('bcryptjs');
+const { 
+    initDb, createUser, updateUser, deleteUser, getUserByEmail, getAllUsers,
+    getAllStations, createStation, updateStation, deleteStation,
+    getAllReservations, deleteReservation
+} = require('./db.cjs');
 
 let mainWindow;
 
@@ -22,9 +27,7 @@ function createWindow() {
 
     mainWindow.loadURL(startUrl);
 
-    if (isDev) {
-        mainWindow.webContents.openDevTools();
-    }
+    // mainWindow.webContents.openDevTools();
 }
 
 app.whenReady().then(() => {
@@ -49,7 +52,21 @@ ipcMain.handle('login', async (event, { email, password }) => {
     try {
         const user = await getUserByEmail(email);
         if (!user) throw new Error('User not found');
-        if (user.password !== password) throw new Error('Invalid password');
+        
+        // Use bcrypt for hashed passwords (default from backend)
+        const isMatch = await bcrypt.compare(password, user.password);
+        // Fallback for plain text (legacy/admin seeds)
+        const isPlainMatch = user.password === password;
+        
+        if (!isMatch && !isPlainMatch) {
+            throw new Error('Invalid credentials');
+        }
+
+        // ROLE CHECK
+        if (user.role !== 'admin') {
+            throw new Error('Access Denied: Only administrators can log in here.');
+        }
+
         return { success: true, user: { id: user.id, username: user.username, email: user.email, role: user.role } };
     } catch (error) {
         return { success: false, error: error.message };
@@ -96,6 +113,62 @@ ipcMain.handle('get-users', async () => {
     try {
         const users = await getAllUsers();
         return { success: true, users };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+// Stations Handlers
+ipcMain.handle('get-stations', async () => {
+    try {
+        const stations = await getAllStations();
+        return { success: true, stations };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+ipcMain.handle('add-station', async (event, data) => {
+    try {
+        const station = await createStation(data);
+        return { success: true, station };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+ipcMain.handle('update-station', async (event, { id, ...data }) => {
+    try {
+        const station = await updateStation(id, data);
+        return { success: true, station };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+ipcMain.handle('delete-station', async (event, id) => {
+    try {
+        await deleteStation(id);
+        return { success: true };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+// Reservations Handlers
+ipcMain.handle('get-reservations', async () => {
+    try {
+        const reservations = await getAllReservations();
+        return { success: true, reservations };
+    } catch (error) {
+        return { success: false, error: error.message };
+    }
+});
+
+ipcMain.handle('delete-reservation', async (event, id) => {
+    try {
+        await deleteReservation(id);
+        return { success: true };
     } catch (error) {
         return { success: false, error: error.message };
     }

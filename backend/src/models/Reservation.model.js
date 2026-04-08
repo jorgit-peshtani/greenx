@@ -11,7 +11,7 @@ Reservation.init(
             primaryKey: true
         },
         userId: {
-            type: DataTypes.UUID,
+            type: DataTypes.INTEGER,
             allowNull: false,
             references: {
                 model: 'users',
@@ -83,10 +83,13 @@ Reservation.init(
             type: DataTypes.STRING,
             allowNull: true
         },
-        ocppReservationId: {
-            type: DataTypes.INTEGER,
-            allowNull: true,
-            comment: 'OCPP reservation ID from the charging station'
+        billingAddress: {
+            type: DataTypes.STRING,
+            allowNull: true
+        },
+        paymentMethod: {
+            type: DataTypes.STRING,
+            allowNull: true
         }
     },
     {

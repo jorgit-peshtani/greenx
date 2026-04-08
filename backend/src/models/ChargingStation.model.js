@@ -12,13 +12,12 @@ ChargingStation.init(
         },
         stationId: {
             type: DataTypes.STRING,
-            allowNull: false,
-            unique: true,
-            comment: 'OCPP Station ID'
+            allowNull: true,
+            unique: true
         },
         name: {
             type: DataTypes.STRING,
-            allowNull: false
+            allowNull: true
         },
         description: {
             type: DataTypes.TEXT,
@@ -30,11 +29,11 @@ ChargingStation.init(
             defaultValue: 'default'
         },
         location: {
-            type: DataTypes.JSONB,
-            allowNull: false,
+            type: DataTypes.JSON,
+            allowNull: true,
             validate: {
                 isValidLocation(value) {
-                    if (!value.latitude || !value.longitude) {
+                    if (value && (!value.latitude || !value.longitude)) {
                         throw new Error('Location must have latitude and longitude');
                     }
                 }
@@ -46,14 +45,14 @@ ChargingStation.init(
             defaultValue: 'offline'
         },
         connectors: {
-            type: DataTypes.JSONB,
-            allowNull: false,
+            type: DataTypes.JSON,
+            allowNull: true,
             defaultValue: [],
             comment: 'Array of connector objects with type, power, status, price'
         },
         pricing: {
-            type: DataTypes.JSONB,
-            allowNull: false,
+            type: DataTypes.JSON,
+            allowNull: true,
             defaultValue: {
                 perKwh: 0.30,
                 perMinute: 0.05,
@@ -61,21 +60,17 @@ ChargingStation.init(
             }
         },
         amenities: {
-            type: DataTypes.ARRAY(DataTypes.STRING),
+            type: DataTypes.JSON,
             defaultValue: [],
             comment: 'e.g., ["wifi", "restroom", "cafe", "parking"]'
         },
         operatorId: {
             type: DataTypes.UUID,
-            allowNull: true,
-            references: {
-                model: 'users',
-                key: 'id'
-            }
+            allowNull: true
         },
         maxPower: {
             type: DataTypes.FLOAT,
-            allowNull: false,
+            allowNull: true,
             comment: 'Maximum power in kW'
         },
         isPublic: {
@@ -83,7 +78,7 @@ ChargingStation.init(
             defaultValue: true
         },
         openingHours: {
-            type: DataTypes.JSONB,
+            type: DataTypes.JSON,
             defaultValue: {
                 monday: { open: '00:00', close: '23:59' },
                 tuesday: { open: '00:00', close: '23:59' },
@@ -95,7 +90,7 @@ ChargingStation.init(
             }
         },
         images: {
-            type: DataTypes.ARRAY(DataTypes.STRING),
+            type: DataTypes.JSON,
             defaultValue: []
         },
         rating: {
@@ -121,11 +116,6 @@ ChargingStation.init(
         tableName: 'charging_stations',
         timestamps: true,
         indexes: [
-            {
-                name: 'station_location_idx',
-                fields: ['location'],
-                using: 'GIN'
-            },
             {
                 name: 'station_status_idx',
                 fields: ['status']

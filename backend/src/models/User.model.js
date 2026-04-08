@@ -17,8 +17,8 @@ class User extends Model {
 User.init(
     {
         id: {
-            type: DataTypes.UUID,
-            defaultValue: DataTypes.UUIDV4,
+            type: DataTypes.INTEGER,
+            autoIncrement: true,
             primaryKey: true
         },
         email: {
@@ -33,21 +33,26 @@ User.init(
             type: DataTypes.STRING,
             allowNull: false
         },
+        username: {
+            type: DataTypes.STRING,
+            allowNull: true
+        },
         firstName: {
             type: DataTypes.STRING,
-            allowNull: false
+            allowNull: true
         },
         lastName: {
             type: DataTypes.STRING,
-            allowNull: false
+            allowNull: true
         },
         phone: {
             type: DataTypes.STRING,
             allowNull: true
         },
         role: {
-            type: DataTypes.ENUM('user', 'admin', 'operator'),
-            defaultValue: 'user'
+            type: DataTypes.STRING,
+            defaultValue: 'user',
+            allowNull: true
         },
         tenantId: {
             type: DataTypes.STRING,
@@ -56,11 +61,13 @@ User.init(
         },
         isActive: {
             type: DataTypes.BOOLEAN,
-            defaultValue: true
+            defaultValue: true,
+            allowNull: true
         },
         emailVerified: {
             type: DataTypes.BOOLEAN,
-            defaultValue: false
+            defaultValue: false,
+            allowNull: true
         },
         profileImage: {
             type: DataTypes.STRING,
@@ -76,11 +83,13 @@ User.init(
         },
         totalPoints: {
             type: DataTypes.INTEGER,
-            defaultValue: 0
+            defaultValue: 0,
+            allowNull: true
         },
         co2Saved: {
             type: DataTypes.FLOAT,
             defaultValue: 0,
+            allowNull: true,
             comment: 'Total CO2 saved in kg'
         }
     },
@@ -88,7 +97,7 @@ User.init(
         sequelize,
         modelName: 'User',
         tableName: 'users',
-        timestamps: true,
+        timestamps: false,
         hooks: {
             beforeCreate: async (user) => {
                 if (user.password) {
