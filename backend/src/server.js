@@ -43,14 +43,18 @@ const io = new Server(httpServer, {
 });
 
 // Middleware
-app.use(helmet());
+// Temporarily disabled helmet for demo standalone connectivity
+// app.use(helmet()); 
+
 app.use(cors({
-    origin: '*', // Allow all origins for dev to fix mobile/web connection issues
+    origin: '*', 
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
     credentials: true
 }));
 app.use(morgan('dev'));
 app.use((req, res, next) => {
-    console.log(`>>> [SERVER] ${req.method} ${req.url}`);
+    console.log(`>>> [CLOUD-GATE] ${req.method} ${req.url} from ${req.ip}`);
     next();
 });
 app.use(express.json());
