@@ -12,11 +12,10 @@ const router = express.Router();
  * @route GET /api/v1/reservations/my-reservations
  * @desc Get user reservations
  */
-router.get('/my-reservations', async (req, res) => {
+router.get('/my-reservations', authenticate, async (req, res) => {
     try {
         const { status } = req.query;
-        // Use req.user.id if authenticated, else default to Demo User 1
-        const targetUserId = req.user ? req.user.id : 1;
+        const targetUserId = req.user.id;
 
         const where = { userId: targetUserId };
         if (status) {
@@ -97,10 +96,10 @@ router.get('/check-availability', async (req, res) => {
  * @route POST /api/v1/reservations
  * @desc Create a new reservation
  */
-router.post('/', async (req, res) => {
+router.post('/', authenticate, async (req, res) => {
     try {
         const { stationId, connectorId, startTime, billingAddress, paymentMethod } = req.body;
-        const userId = req.user ? req.user.id : 1;
+        const userId = req.user.id;
 
         let station = await ChargingStation.findByPk(stationId);
         if (!station) {
@@ -164,10 +163,10 @@ router.post('/', async (req, res) => {
  * @route DELETE /api/v1/reservations/:id
  * @desc Cancel a reservation
  */
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', authenticate, async (req, res) => {
     try {
         const { id } = req.params;
-        const targetUserId = req.user ? req.user.id : 1;
+        const targetUserId = req.user.id;
 
         const reservation = await Reservation.findOne({
             where: { id, userId: targetUserId }
